@@ -1,0 +1,50 @@
+name: Prisma migrations (CI)
+
+on:
+  push:
+    branches: ['master', 'main']
+  workflow_dispatch:
+
+jobs:
+  migrate:
+    name: Run Prisma migrate deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Enable corepack and install dependencies
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Run Prisma Migrate (deploy) with retries
+        env:
+          DATABASE_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          set -e
+          ATTEMPTS=0
+          until [ "$ATTEMPTS" -ge 3 ]; do
+            if pnpm exec prisma migrate deploy --schema=prisma/schema.prisma; then
+              echo "Migrations applied successfully"
+              break
+            fi
+            ATTEMPTS=$((ATTEMPTS+1))
+            echo "Migration attempt $ATTEMPTS failed — retrying in 10s..."
+            sleep 10
+          done
+          if [ "$ATTEMPTS" -ge 3 ]; then
+            echo "Migrations failed after $ATTEMPTS attempts"
+            exit 1
+          fi
+
+      - name: Build (validate)
+        run: |
+          pnpm prisma generate
+          pnpm build
